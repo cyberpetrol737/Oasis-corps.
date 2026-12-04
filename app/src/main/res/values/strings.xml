@@ -1,0 +1,127 @@
+<resources>
+    <string name="app_name">Oasis Corp</string>
+    <string name="brand_subtitle">Mobile Software Development Environment</string>
+
+    <!-- Navigation Destinations -->
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_projects">Projects</string>
+    <string name="nav_providers">Providers</string>
+    <string name="nav_provider_create">Add Provider</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_mcp_mothership">MCP Mothership</string>
+    <string name="nav_create_teams">Create Teams</string>
+    <string name="nav_skills">Universal Skills</string>
+    <string name="nav_project_create">New Project</string>
+    <string name="nav_project_workspace">Project Workspace</string>
+    <string name="mcp_mothership_subtitle">Model Context Protocol hub for authorized external tools, schema inspection, and connection lifecycle management.</string>
+
+    <!-- Themes -->
+    <string name="theme_section_title">Appearance</string>
+    <string name="theme_section_caption">Select one of the three Oasis visual themes. Saved automatically across restarts.</string>
+    <string name="theme_black_name">Black</string>
+    <string name="theme_black_desc">Deep charcoal surfaces and subtle gray gradients.</string>
+    <string name="theme_white_name">White</string>
+    <string name="theme_white_desc">Clean light counterpart with crisp dark typography.</string>
+    <string name="theme_amoled_name">AMOLED</string>
+    <string name="theme_amoled_desc">True #000000 background with sharp hairline separation.</string>
+
+    <!-- Dashboard -->
+    <string name="dashboard_welcome_title">Workspace Ready</string>
+    <string name="dashboard_welcome_body">Create a project once, then edit code manually or collaborate with AI providers inside the same isolated workspace.</string>
+    <string name="dashboard_quick_access">Quick Access</string>
+    <string name="dashboard_quick_projects_desc">Open a project to code manually or with AI</string>
+    <string name="dashboard_quick_providers_desc">Configure AI endpoints, keys, and models</string>
+    <string name="dashboard_quick_mcp_desc">Connect MCP servers, manage tool permissions &amp; inspect schemas</string>
+    <string name="dashboard_quick_teams_desc">Assemble multi-model AI teams with roles, verification &amp; locks</string>
+    <string name="dashboard_quick_skills_desc">Install Open Agent Skills, author in Studio &amp; equip AI teams</string>
+    <string name="dashboard_recent_projects">Recent Projects</string>
+    <string name="dashboard_recent_empty_title">No projects yet</string>
+    <string name="dashboard_recent_empty_body">Create a new project or import an existing ZIP archive to start coding manually or with AI.</string>
+    <string name="dashboard_create_project_cta">New Project</string>
+    <string name="dashboard_browse_projects_cta">Projects</string>
+    <string name="dashboard_view_all_projects">View all</string>
+    <string name="dashboard_app_info">Environment Info</string>
+    <string name="dashboard_info_version">Version</string>
+    <string name="dashboard_info_theme">Active Theme</string>
+    <string name="dashboard_info_target">Target Output</string>
+    <string name="dashboard_info_target_value">Android APK</string>
+    <string name="dashboard_info_storage">Preferences Storage</string>
+    <string name="dashboard_info_storage_ready">Ready (DataStore)</string>
+    <string name="dashboard_info_storage_fallback">In-memory fallback</string>
+
+    <!-- Projects -->
+    <string name="projects_description">Create, organize, and open projects with unified Manual and AI-Assisted coding modes.</string>
+    <string name="projects_search_placeholder">Search projects…</string>
+    <string name="projects_import_zip">Import ZIP</string>
+    <string name="projects_clone_repo">Clone Repo</string>
+    <string name="projects_sort_label">Sort by</string>
+    <string name="projects_empty_title">No workspaces created</string>
+    <string name="projects_empty_body">Create a new project from a starter template or import an existing ZIP archive.</string>
+    <string name="projects_empty_archived_title">No archived projects</string>
+    <string name="projects_empty_archived_body">Projects you archive will stay isolated here until you restore or delete them.</string>
+    <string name="projects_empty_filter_body">No projects match this filter.</string>
+    <string name="projects_empty_search_body">No projects match \"%1$s\".</string>
+    <string name="projects_toggle_view">Toggle list or grid view</string>
+
+    <!-- Project Creation Wizard -->
+    <string name="wizard_step_identity">Identity</string>
+    <string name="wizard_step_type">Project Type</string>
+    <string name="wizard_step_framework">Framework</string>
+    <string name="wizard_step_review">Review</string>
+    <string name="wizard_next">Next</string>
+    <string name="wizard_create_confirm">Create Project</string>
+    <string name="wizard_creating">Initializing…</string>
+
+    <!-- Project Workspace -->
+    <string name="workspace_project_not_found_title">Project unavailable</string>
+    <string name="workspace_project_not_found_body">This project was deleted or is no longer present in local storage.</string>
+    <string name="workspace_back_to_projects">Back to Projects</string>
+    <string name="workspace_open_providers">Configure Providers</string>
+
+    <!-- Providers -->
+    <string name="providers_description">Connect OpenAI-compatible, Anthropic, Gemini, custom gateways, or self-hosted endpoints with encrypted credentials and live connection testing.</string>
+    <string name="providers_configured_heading">Configured Providers</string>
+    <string name="providers_add_cta">Add Provider</string>
+    <string name="providers_empty_title">No AI providers configured</string>
+    <string name="providers_empty_body">Connect an OpenAI-compatible service, Anthropic API, Google Gemini endpoint, custom gateway, or self-hosted model server.</string>
+    <string name="provider_wizard_step_type">Provider Type</string>
+    <string name="provider_wizard_step_connection">Connection</string>
+    <string name="provider_wizard_step_models">Models</string>
+    <string name="provider_wizard_step_test">Test &amp; Save</string>
+    <string name="provider_wizard_save">Save Provider</string>
+    <string name="provider_wizard_test_connection">Test Connection</string>
+    <string name="provider_wizard_discover_models">Discover Models</string>
+
+    <!-- Settings -->
+    <string name="settings_description">Configure appearance, workspace preferences, and inspect runtime details.</string>
+    <string name="settings_workspace_heading">Workspace Preferences</string>
+    <string name="settings_compact_density">Compact panel density</string>
+    <string name="settings_compact_density_desc">Reduce vertical spacing in lists and toolbars on small screens.</string>
+    <string name="settings_confirm_destructive">Confirm destructive actions</string>
+    <string name="settings_confirm_destructive_desc">Prompt before deleting files, resetting preferences, or archiving projects.</string>
+    <string name="settings_startup_route">Default startup view</string>
+    <string name="settings_reset_button">Reset Preferences</string>
+    <string name="settings_reset_title">Reset preferences to default?</string>
+    <string name="settings_reset_body">This restores the Black theme, standard density, and default startup view.</string>
+    <string name="settings_reset_confirm">Reset</string>
+    <string name="settings_reset_done">Preferences restored to defaults</string>
+    <string name="settings_theme_saved">Theme set to %1$s</string>
+    <string name="settings_about_heading">Application Information</string>
+    <string name="settings_about_app_id">Application ID</string>
+
+    <!-- General Actions & Feedback -->
+    <string name="action_back">Back</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_cycle_theme">Switch theme</string>
+    <string name="action_dismiss">Dismiss</string>
+    <string name="error_route_unknown">Unknown route redirected to Dashboard</string>
+    <string name="error_boundary_title">Interface recovered</string>
+    <string name="error_boundary_body">An unexpected layout state occurred. Your preferences remain safe.</string>
+    <string name="error_boundary_retry">Reload Shell</string>
+    <string name="loading_preferences">Loading workspace preferences…</string>
+
+    <!-- MCP Mother Visible AI -->
+    <string name="mother_accessibility_service_description">Oasis Mother Visible AI uses Android Accessibility only when explicitly enabled to read allowlisted UI trees and perform user-approved taps, scrolls, or non-password text input with a visible pause/stop pointer.</string>
+    <string name="mother_foreground_notification_title">Mother AI Active</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "Oasis Corp",
+  "description": "Mobile-friendly AI-powered software development environment and IDE",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
