@@ -404,7 +404,7 @@ fun OasisAppShell(
                 onOpenMcpMothership = { safeNavigateToRoute(OasisRoutes.MCP_MOTHERSHIP) },
                 onOpenCreateTeams = { pid -> safeNavigateToRoute(OasisRoutes.createTeamsRoute(pid)) },
                 teamViewModel = teamViewModel,
-                onOpenSkills = { safeNavigateToRoute(OasisRoutes.SKILLS) },
+                onOpenSkills = { safeNavigateToRoute(OasisRoutes.skillsRoute(projectId)) },
               )
             }
             composable(OasisRoutes.PROVIDERS) {
@@ -504,7 +504,7 @@ fun OasisAppShell(
                   onOpenProviders = { navigateTopLevel(OasisNavDestination.PROVIDERS) },
                   onShowToast = appShellViewModel::showToast,
                   onNavigateBack = { navController.popBackStack() },
-                  onOpenSkills = { safeNavigateToRoute(OasisRoutes.SKILLS) },
+                  onOpenSkills = { safeNavigateToRoute(OasisRoutes.skillsRoute(targetPid)) },
                 )
               } else {
                 Box(
@@ -544,10 +544,13 @@ fun OasisAppShell(
             composable(
               route = OasisRoutes.SKILLS_PROJECT,
               arguments = listOf(navArgument(OasisRoutes.ARG_PROJECT_ID) { type = NavType.StringType }),
-            ) {
+            ) { backStackEntry ->
+              val targetPid =
+                backStackEntry.arguments?.getString(OasisRoutes.ARG_PROJECT_ID)
               if (skillsViewModel != null) {
                 SkillsScreen(
                   skillsViewModel = skillsViewModel,
+                  projectIdOverride = targetPid,
                   confirmDestructiveActions = shellState.settings.confirmDestructiveActions,
                   bottomContentPadding = bottomPad,
                   onShowToast = appShellViewModel::showToast,

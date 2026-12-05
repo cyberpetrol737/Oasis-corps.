@@ -275,7 +275,10 @@ class Prompt18GoogleYouTubeUiRobolectricTest {
       .performScrollTo()
       .performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("mcp_scope_restricted_warning_GOOGLE").assertIsDisplayed()
+    composeTestRule
+      .onNodeWithTag("mcp_scope_restricted_warning_GOOGLE")
+      .performScrollTo()
+      .assertIsDisplayed()
     // Save scopes and close dialog
     composeTestRule.onNodeWithTag("mcp_scopes_save_only_GOOGLE").performScrollTo().performClick()
     composeTestRule.waitForIdle()

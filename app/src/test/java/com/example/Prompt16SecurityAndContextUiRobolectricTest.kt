@@ -379,7 +379,10 @@ class Prompt16SecurityAndContextUiRobolectricTest {
     val reqId = vm.uiState.value.pendingApprovals.first().id
     composeTestRule.onNodeWithTag("workspace_pending_approval_card_$reqId").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("approval_allow_project_$reqId").performScrollTo().performClick()
-    settleUi()
+    composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+      shadowOf(Looper.getMainLooper()).idle()
+      approvalDeferred.isCompleted
+    }
 
     val approved = runBlocking { approvalDeferred.await() }
     assertTrue(approved)

@@ -726,7 +726,13 @@ class Prompt20HiggsfieldIntegrationTest {
         ctx,
       )
     assertEquals(ToolExecutionOutcome.EXECUTED, resultTool.trace.outcome)
-    assertTrue(resultTool.resultJson.contains("/cdn/output_1.png"))
+    val wrappedOutput = JSONObject(resultTool.resultJson).getString("output")
+    val parsedResultUrl =
+      JSONObject(wrappedOutput)
+        .getJSONArray("results")
+        .getJSONObject(0)
+        .getString("url")
+    assertTrue(parsedResultUrl.contains("/cdn/output_1.png"))
     assertFalse(resultTool.resultJson.contains("base64"))
 
     // Non-bypassable approval for Save to Project + writes asset & redacted .meta.json sidecar

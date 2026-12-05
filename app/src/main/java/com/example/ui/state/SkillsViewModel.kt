@@ -118,6 +118,7 @@ data class SkillsUiState(
   val compatibilityReport: SkillCompatibilityReport? = null,
   val forkModalSkillId: String? = null,
   val studioDraft: SkillStudioDraft = SkillStudioDraft(),
+  val focusedProjectId: String? = null,
   val isBusy: Boolean = false,
   val statusBanner: String? = null,
   val statusIsError: Boolean = false,
@@ -168,6 +169,7 @@ private data class SkillsControlState(
   val compatibilityReport: SkillCompatibilityReport? = null,
   val forkModalSkillId: String? = null,
   val studioDraft: SkillStudioDraft = SkillStudioDraft(),
+  val focusedProjectId: String? = null,
   val isBusy: Boolean = false,
   val statusBanner: String? = null,
   val statusIsError: Boolean = false,
@@ -263,11 +265,16 @@ class SkillsViewModel(
         compatibilityReport = ctrl.compatibilityReport,
         forkModalSkillId = ctrl.forkModalSkillId,
         studioDraft = ctrl.studioDraft,
+        focusedProjectId = ctrl.focusedProjectId,
         isBusy = ctrl.isBusy,
         statusBanner = ctrl.statusBanner,
         statusIsError = ctrl.statusIsError,
       )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SkillsUiState())
+
+  fun bindProjectContext(projectId: String?) {
+    controlState.value = controlState.value.copy(focusedProjectId = projectId?.takeIf { it.isNotBlank() })
+  }
 
   fun selectTab(tab: SkillsUiTab) {
     controlState.value = controlState.value.copy(selectedTab = tab)

@@ -46,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,10 +100,15 @@ fun SkillsScreen(
   onShowToast: (String, OasisToastTone) -> Unit,
   onNavigateBack: () -> Unit,
   modifier: Modifier = Modifier,
+  projectIdOverride: String? = null,
 ) {
   val colors = OasisTheme.colors
   val context = LocalContext.current
   val uiState by skillsViewModel.uiState.collectAsStateWithLifecycle()
+
+  LaunchedEffect(projectIdOverride) {
+    skillsViewModel.bindProjectContext(projectIdOverride)
+  }
 
   var pendingDeleteSkill by remember { mutableStateOf<InstalledSkill?>(null) }
   var pendingExportSkillId by remember { mutableStateOf<String?>(null) }
@@ -161,6 +167,23 @@ fun SkillsScreen(
             }
             if (uiState.isBusy) {
               CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.textPrimary)
+            }
+          }
+          val focusedProj = uiState.projects.firstOrNull { it.id == uiState.focusedProjectId }
+          if (focusedProj != null) {
+            Spacer(Modifier.height(OasisSpacing.xs))
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              SkillBadgePill("Project Context: ${focusedProj.name}", colors.textPrimary)
+              OasisPillChip(
+                label = "Manage Project Scope",
+                selected = uiState.selectedTab == SkillsUiTab.SCOPES,
+                onClick = { skillsViewModel.selectTab(SkillsUiTab.SCOPES) },
+                modifier = Modifier.testTag("skills_open_focused_project_scope"),
+              )
             }
           }
         }

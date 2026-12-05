@@ -147,38 +147,48 @@ fun DashboardScreen(
       }
     }
 
-    // B. Quick-access shortcuts
+    // B. Quick-access shortcuts (compact 2-column grid so Recent Projects stays visible above the fold)
     item {
       Column(verticalArrangement = Arrangement.spacedBy(OasisSpacing.xs)) {
         OasisSectionHeading(title = stringResource(R.string.dashboard_quick_access))
-        QuickAccessRow(
-          icon = Icons.Outlined.Folder,
-          title = stringResource(R.string.nav_projects),
-          subtitle = stringResource(R.string.dashboard_quick_projects_desc),
-          onClick = { onNavigateToDestination(OasisNavDestination.PROJECTS) },
-          modifier = Modifier.testTag("quick_access_projects"),
-        )
-        QuickAccessRow(
-          icon = Icons.Outlined.Hub,
-          title = stringResource(R.string.nav_providers),
-          subtitle = stringResource(R.string.dashboard_quick_providers_desc),
-          onClick = { onNavigateToDestination(OasisNavDestination.PROVIDERS) },
-          modifier = Modifier.testTag("quick_access_providers"),
-        )
-        QuickAccessRow(
-          icon = Icons.Outlined.Extension,
-          title = stringResource(R.string.nav_mcp_mothership),
-          subtitle = stringResource(R.string.dashboard_quick_mcp_desc),
-          onClick = onOpenMcpMothership,
-          modifier = Modifier.testTag("quick_access_mcp"),
-        )
-        QuickAccessRow(
-          icon = Icons.Outlined.Groups,
-          title = stringResource(R.string.nav_create_teams),
-          subtitle = stringResource(R.string.dashboard_quick_teams_desc),
-          onClick = onOpenCreateTeams,
-          modifier = Modifier.testTag("quick_access_create_teams"),
-        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(OasisSpacing.xs),
+        ) {
+          QuickAccessTile(
+            icon = Icons.Outlined.Folder,
+            title = stringResource(R.string.nav_projects),
+            subtitle = stringResource(R.string.dashboard_quick_projects_desc),
+            onClick = { onNavigateToDestination(OasisNavDestination.PROJECTS) },
+            modifier = Modifier.weight(1f).testTag("quick_access_projects"),
+          )
+          QuickAccessTile(
+            icon = Icons.Outlined.Hub,
+            title = stringResource(R.string.nav_providers),
+            subtitle = stringResource(R.string.dashboard_quick_providers_desc),
+            onClick = { onNavigateToDestination(OasisNavDestination.PROVIDERS) },
+            modifier = Modifier.weight(1f).testTag("quick_access_providers"),
+          )
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(OasisSpacing.xs),
+        ) {
+          QuickAccessTile(
+            icon = Icons.Outlined.Extension,
+            title = stringResource(R.string.nav_mcp_mothership),
+            subtitle = stringResource(R.string.dashboard_quick_mcp_desc),
+            onClick = onOpenMcpMothership,
+            modifier = Modifier.weight(1f).testTag("quick_access_mcp"),
+          )
+          QuickAccessTile(
+            icon = Icons.Outlined.Groups,
+            title = stringResource(R.string.nav_create_teams),
+            subtitle = stringResource(R.string.dashboard_quick_teams_desc),
+            onClick = onOpenCreateTeams,
+            modifier = Modifier.weight(1f).testTag("quick_access_create_teams"),
+          )
+        }
         QuickAccessRow(
           icon = Icons.Outlined.AutoStories,
           title = stringResource(R.string.nav_skills),
@@ -326,6 +336,68 @@ private fun DashboardRecentProjectRow(
 }
 
 @Composable
+private fun QuickAccessTile(
+  icon: ImageVector,
+  title: String,
+  subtitle: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = OasisTheme.colors
+  val shape = RoundedCornerShape(OasisRadii.md)
+  Row(
+    modifier =
+      modifier
+        .defaultMinSize(minHeight = 52.dp)
+        .clip(shape)
+        .background(brush = colors.panelBrush, shape = shape)
+        .border(1.dp, colors.borderSubtle, shape)
+        .clickable(
+          indication = ripple(color = colors.textPrimary),
+          interactionSource = null,
+          role = Role.Button,
+          onClick = onClick,
+        )
+        .padding(horizontal = OasisSpacing.sm, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Box(
+      modifier =
+        Modifier
+          .size(32.dp)
+          .clip(CircleShape)
+          .background(colors.surfaceInteractive)
+          .border(1.dp, colors.borderSubtle, CircleShape),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = colors.textPrimary,
+        modifier = Modifier.size(16.dp),
+      )
+    }
+    Spacer(Modifier.width(OasisSpacing.xs))
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        color = colors.textPrimary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.textSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@Composable
 private fun QuickAccessRow(
   icon: ImageVector,
   title: String,
@@ -339,7 +411,7 @@ private fun QuickAccessRow(
     modifier =
       modifier
         .fillMaxWidth()
-        .defaultMinSize(minHeight = 56.dp)
+        .defaultMinSize(minHeight = 52.dp)
         .clip(shape)
         .background(brush = colors.panelBrush, shape = shape)
         .border(1.dp, colors.borderSubtle, shape)
@@ -349,13 +421,13 @@ private fun QuickAccessRow(
           role = Role.Button,
           onClick = onClick,
         )
-        .padding(horizontal = OasisSpacing.md, vertical = 12.dp),
+        .padding(horizontal = OasisSpacing.md, vertical = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Box(
       modifier =
         Modifier
-          .size(38.dp)
+          .size(34.dp)
           .clip(CircleShape)
           .background(colors.surfaceInteractive)
           .border(1.dp, colors.borderSubtle, CircleShape),
@@ -365,7 +437,7 @@ private fun QuickAccessRow(
         imageVector = icon,
         contentDescription = null,
         tint = colors.textPrimary,
-        modifier = Modifier.size(18.dp),
+        modifier = Modifier.size(17.dp),
       )
     }
     Spacer(Modifier.width(OasisSpacing.sm))
@@ -379,6 +451,8 @@ private fun QuickAccessRow(
         text = subtitle,
         style = MaterialTheme.typography.bodySmall,
         color = colors.textSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
     }
     Icon(

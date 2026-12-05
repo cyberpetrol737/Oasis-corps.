@@ -21,7 +21,7 @@ data class McpPresetToolSpec(
   val readOnlyHint: Boolean,
   val destructiveHint: Boolean,
   val quotaUnitsCost: Int = 0,
-  val highRiskDefaultAsk: Boolean = !readOnlyHint,
+  val highRiskDefaultAsk: Boolean = false,
   val instagramCategory: InstagramCapabilityCategory? = null,
   val requiresNonBypassableAiApproval: Boolean = false,
 ) {

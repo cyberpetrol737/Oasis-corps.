@@ -88,7 +88,7 @@ class MotherWorkspaceRegistry {
       )
     val handler = target.onActivate
       ?: return Result.success("Focused workspace target '${target.label}'")
-    return withContext(Dispatchers.Main) { handler() }
+    return withContext(Dispatchers.Main.immediate) { handler() }
   }
 
   suspend fun enterText(x: Float, y: Float, text: String, explicitNodeId: String? = null): Result<String> {
@@ -99,12 +99,12 @@ class MotherWorkspaceRegistry {
     if (!target.editable || target.onInputText == null) {
       return Result.failure(IllegalStateException("Workspace target '${target.label}' does not accept text input."))
     }
-    return withContext(Dispatchers.Main) { target.onInputText.invoke(text) }
+    return withContext(Dispatchers.Main.immediate) { target.onInputText.invoke(text) }
   }
 
   suspend fun scrollWorkspace(deltaX: Float, deltaY: Float): Result<String> {
     val scrollable = targets.values.firstOrNull { it.scrollable && it.onScrollBy != null }
       ?: return Result.failure(IllegalStateException("No scrollable workspace panel is currently registered."))
-    return withContext(Dispatchers.Main) { scrollable.onScrollBy!!.invoke(deltaX, deltaY) }
+    return withContext(Dispatchers.Main.immediate) { scrollable.onScrollBy!!.invoke(deltaX, deltaY) }
   }
 }

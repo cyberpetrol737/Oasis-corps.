@@ -1,12 +1,10 @@
 package com.example.data.build
 
 import android.content.Context
-import com.example.domain.model.ProjectOperationResult
 import java.io.File
 import java.io.FileInputStream
 import java.io.OutputStream
 import java.security.MessageDigest
-import java.util.Locale
 import java.util.zip.ZipInputStream
 
 sealed interface ApkVerificationResult {
@@ -14,9 +12,7 @@ sealed interface ApkVerificationResult {
     val file: File,
     val sizeBytes: Long,
     val sha256: String,
-    val entriesCount: Int,
     val hasAndroidManifest: Boolean,
-    val hasResourcesArsc: Boolean,
     val dexEntries: List<String>,
   ) : ApkVerificationResult
 
@@ -26,159 +22,168 @@ sealed interface ApkVerificationResult {
 }
 
 /**
- * Manages persisted binary APK artifacts inside app-private storage (`filesDir/oasis_builds`)
- * and verifies genuine APK structure (`AndroidManifest.xml` + `classes*.dex`, never source ZIPs or HTML).
+ * Manages persisted binary .apk artifacts inside app-private storage and verifies that
+ * every stored or exported file is a genuine compiled Android APK archive (never HTML or source ZIP).
  */
 class BuildArtifactStorage(
-  private val appContext: Context,
+  private val context: Context,
 ) {
-  private val rootDir: File
-    get() = File(appContext.filesDir, "oasis_builds").apply { mkdirs() }
+  private val buildsRootDir: File
+    get() = File(context.filesDir, "oasis_builds")
 
   fun allocateArtifactFile(
     projectId: String,
     buildId: String,
     fileName: String,
   ): File {
-    val safeProject = sanitizeSegment(projectId)
-    val safeBuild = sanitizeSegment(buildId)
-    val safeName =
-      sanitizeFileName(fileName).let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
-    val dir = File(rootDir, "$safeProject/$safeBuild").apply { mkdirs() }
-    return File(dir, safeName)
-  }
-
-  fun storeArtifactBytes(
-    projectId: String,
-    buildId: String,
-    fileName: String,
-    bytes: ByteArray,
-  ): File {
-    val target = allocateArtifactFile(projectId, buildId, fileName)
-    target.writeBytes(bytes)
-    return target
+    val safeProject = sanitizeSegment(projectId, "project")
+    val safeBuild = sanitizeSegment(buildId, "build")
+    val rawName = sanitizeFileName(fileName)
+    val finalName = if (rawName.endsWith(".apk", ignoreCase = true)) rawName else "$rawName.apk"
+    val targetDir = File(File(buildsRootDir, safeProject), safeBuild).apply { mkdirs() }
+    return File(targetDir, finalName)
   }
 
   fun verifyApkFile(file: File): ApkVerificationResult {
     if (!file.exists() || !file.isFile) {
-      return ApkVerificationResult.Invalid("APK artifact file does not exist.")
+      return ApkVerificationResult.Invalid("APK artifact file does not exist on disk.")
     }
-    val size = file.length()
-    if (size < 64L) {
-      return ApkVerificationResult.Invalid("Artifact is too small ($size bytes) to be a valid APK.")
-    }
-
-    val header = ByteArray(minOf(size, 256L).toInt())
-    FileInputStream(file).use { it.read(header) }
-    val headerText = String(header, Charsets.UTF_8).trimStart().lowercase(Locale.US)
-    if (headerText.startsWith("<html") || headerText.startsWith("<!doctype") || headerText.startsWith("<?xml")) {
-      return ApkVerificationResult.Invalid("Artifact is an HTML or XML response rather than a compiled binary APK.")
-    }
-    if (header.size < 4 || header[0] != 0x50.toByte() || header[1] != 0x4B.toByte()) {
-      return ApkVerificationResult.Invalid("Artifact is not a valid ZIP/APK binary archive.")
+    val sizeBytes = file.length()
+    if (sizeBytes < 64L) {
+      return ApkVerificationResult.Invalid("Artifact is empty or truncated ($sizeBytes bytes).")
     }
 
-    val entryNames = linkedSetOf<String>()
-    var hasManifest = false
-    var hasResourcesArsc = false
-    val dexEntries = mutableListOf<String>()
-    var hasSourceMarkers = false
-
-    val parseError =
+    val header = ByteArray(4)
+    val headerRead =
       runCatching {
-        ZipInputStream(FileInputStream(file)).use { zis ->
-          var entry = zis.nextEntry
-          while (entry != null) {
-            val name = entry.name
-            entryNames += name
-            when {
-              name == "AndroidManifest.xml" -> hasManifest = true
-              name == "resources.arsc" -> hasResourcesArsc = true
-              name.matches(Regex("""classes\d*\.dex""")) -> dexEntries += name
-              name == "settings.gradle" ||
-                name == "settings.gradle.kts" ||
-                name == "build.gradle" ||
-                name == "build.gradle.kts" ||
-                name.endsWith(".kt", ignoreCase = true) ||
-                name.endsWith(".java", ignoreCase = true) -> hasSourceMarkers = true
-            }
-            zis.closeEntry()
-            entry = zis.nextEntry
-          }
-        }
-      }.exceptionOrNull()
-
-    if (parseError != null) {
-      return ApkVerificationResult.Invalid("Corrupted APK archive: ${parseError.message}")
-    }
-    if (hasSourceMarkers && (!hasManifest || dexEntries.isEmpty())) {
+        FileInputStream(file).use { fis -> fis.read(header) }
+      }.getOrDefault(-1)
+    if (headerRead < 4 ||
+      header[0] != 0x50.toByte() ||
+      header[1] != 0x4B.toByte() ||
+      header[2] != 0x03.toByte() ||
+      header[3] != 0x04.toByte()
+    ) {
       return ApkVerificationResult.Invalid(
-        "Artifact appears to be a source archive rather than a compiled binary APK.",
+        "File does not have a valid APK/ZIP binary header (possible HTML error response or plain text)."
       )
     }
-    if (!hasManifest) {
-      return ApkVerificationResult.Invalid("APK archive is missing AndroidManifest.xml.")
+
+    var hasAndroidManifest = false
+    val dexEntries = mutableListOf<String>()
+    var looksLikeSourceArchive = false
+    var entryCount = 0
+
+    val parseResult = runCatching {
+      ZipInputStream(FileInputStream(file).buffered()).use { zis ->
+        var entry = zis.nextEntry
+        while (entry != null) {
+          entryCount++
+          if (entryCount > 25_000) {
+            return ApkVerificationResult.Invalid("APK archive exceeds safe ZIP entry limit.")
+          }
+          val normalized = entry.name.replace('\\', '/')
+          if (normalized == "AndroidManifest.xml") {
+            hasAndroidManifest = true
+          }
+          if (!entry.isDirectory && normalized.endsWith(".dex", ignoreCase = true) && !normalized.contains('/')) {
+            dexEntries += normalized
+          }
+          val lower = normalized.lowercase()
+          if (lower == "settings.gradle" ||
+            lower == "settings.gradle.kts" ||
+            lower == "build.gradle" ||
+            lower == "build.gradle.kts" ||
+            lower.endsWith(".kt") ||
+            lower.endsWith(".java") ||
+            lower == "package.json"
+          ) {
+            looksLikeSourceArchive = true
+          }
+          zis.closeEntry()
+          entry = zis.nextEntry
+        }
+      }
     }
-    if (dexEntries.isEmpty()) {
-      return ApkVerificationResult.Invalid("APK archive is missing compiled DEX bytecode (classes.dex).")
+
+    if (parseResult.isFailure || entryCount == 0) {
+      return ApkVerificationResult.Invalid(
+        "Corrupted or unreadable APK archive: ${parseResult.exceptionOrNull()?.message ?: "empty archive"}."
+      )
+    }
+
+    if (!hasAndroidManifest || dexEntries.isEmpty()) {
+      if (looksLikeSourceArchive) {
+        return ApkVerificationResult.Invalid(
+          "Artifact is a source archive masquerading as an APK (missing compiled AndroidManifest.xml and classes.dex)."
+        )
+      }
+      val missing = buildList {
+        if (!hasAndroidManifest) add("AndroidManifest.xml")
+        if (dexEntries.isEmpty()) add("classes.dex")
+      }.joinToString(", ")
+      return ApkVerificationResult.Invalid(
+        "Archive is not a compiled Android APK (missing $missing)."
+      )
     }
 
     val sha256 = computeSha256(file)
     return ApkVerificationResult.Valid(
       file = file,
-      sizeBytes = size,
+      sizeBytes = sizeBytes,
       sha256 = sha256,
-      entriesCount = entryNames.size,
-      hasAndroidManifest = hasManifest,
-      hasResourcesArsc = hasResourcesArsc,
-      dexEntries = dexEntries,
+      hasAndroidManifest = true,
+      dexEntries = dexEntries.toList(),
     )
   }
 
-  fun exportArtifactToStream(
+  fun copyVerifiedArtifactToStream(
     file: File,
     outputStream: OutputStream,
-  ): ProjectOperationResult<Long> =
-    runCatching {
-      FileInputStream(file).use { input ->
-        input.copyTo(outputStream)
-        outputStream.flush()
-      }
-      file.length()
-    }.fold(
-      onSuccess = { ProjectOperationResult.Success(it) },
-      onFailure = { ProjectOperationResult.Error(it.message ?: "Failed to export APK artifact.") },
-    )
+  ): ApkVerificationResult {
+    val verification = verifyApkFile(file)
+    if (verification is ApkVerificationResult.Invalid) return verification
+    FileInputStream(file).use { input ->
+      input.copyTo(outputStream)
+    }
+    outputStream.flush()
+    return verification
+  }
 
-  fun deleteArtifact(path: String?) {
-    if (path.isNullOrBlank()) return
-    val target = File(path)
+  fun deleteArtifact(artifactPath: String?) {
+    if (artifactPath.isNullOrBlank()) return
+    val file = File(artifactPath)
     runCatching {
-      val rootCanonical = rootDir.canonicalPath
-      val targetCanonical = target.canonicalPath
-      if (targetCanonical.startsWith(rootCanonical)) {
-        target.delete()
-        target.parentFile?.takeIf { it.listFiles().isNullOrEmpty() }?.delete()
+      if (file.exists()) {
+        file.delete()
+      }
+      val parent = file.parentFile
+      if (parent != null && parent.exists() && parent.listFiles().isNullOrEmpty()) {
+        parent.delete()
       }
     }
   }
 
   private fun computeSha256(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    val buffer = ByteArray(8192)
+    val buffer = ByteArray(16_384)
     FileInputStream(file).use { fis ->
-      var read = fis.read(buffer)
-      while (read > 0) {
+      while (true) {
+        val read = fis.read(buffer)
+        if (read <= 0) break
         digest.update(buffer, 0, read)
-        read = fis.read(buffer)
       }
     }
     return digest.digest().joinToString("") { "%02x".format(it) }
   }
 
-  private fun sanitizeSegment(raw: String): String =
-    raw.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "default" }
+  private fun sanitizeSegment(raw: String, fallback: String): String =
+    raw.replace(Regex("""[^A-Za-z0-9._-]"""), "_").trim('.').ifBlank { fallback }.take(64)
 
   private fun sanitizeFileName(raw: String): String =
-    File(raw).name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "app-debug.apk" }
+    raw.substringAfterLast('/').substringAfterLast('\\')
+      .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
+      .trim('.')
+      .ifBlank { "app-debug.apk" }
+      .take(120)
 }

@@ -16,3 +16,11 @@
 local.properties
 .env
 debug.keystore
+*.jks
+*.keystore
+*.p12
+*.apk
+*.aab
+keystore.properties
+my-upload-key.jks
+

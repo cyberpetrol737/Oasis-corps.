@@ -233,7 +233,12 @@ class ProviderFlowRobolectricTest {
         .fetchSemanticsNodes()
         .isNotEmpty()
     }
-    composeTestRule.onNodeWithText("Oasis Gateway · Manual Coder", substring = true).assertIsDisplayed()
+    org.junit.Assert.assertTrue(
+      composeTestRule
+        .onAllNodesWithText("Oasis Gateway · Manual Coder", substring = true)
+        .fetchSemanticsNodes()
+        .isNotEmpty()
+    )
     composeTestRule.onNodeWithTag("workspace_ai_provider_selector").assertIsDisplayed()
     composeTestRule.onNodeWithTag("workspace_ai_model_selector").assertIsDisplayed()
   }

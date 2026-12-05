@@ -107,22 +107,17 @@ fun McpMothershipScreen(
       mcpViewModel.refreshMotherCapabilities()
     }
 
-  LazyColumn(
+  Column(
     modifier =
       modifier
         .fillMaxSize()
         .padding(bottom = bottomContentPadding)
-        .testTag("screen_mcp_mothership"),
-    contentPadding =
-      PaddingValues(
-        start = OasisSpacing.md,
-        end = OasisSpacing.md,
-        top = OasisSpacing.sm,
-        bottom = OasisSpacing.lg,
-      ),
-    verticalArrangement = Arrangement.spacedBy(itemGap),
+        .padding(top = OasisSpacing.sm),
   ) {
-    item {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = OasisSpacing.md),
+      verticalArrangement = Arrangement.spacedBy(OasisSpacing.sm),
+    ) {
       OasisSurfacePanel(modifier = Modifier.fillMaxWidth()) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -149,9 +144,7 @@ fun McpMothershipScreen(
           }
         }
       }
-    }
 
-    item {
       Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(OasisSpacing.xs),
@@ -177,7 +170,23 @@ fun McpMothershipScreen(
       }
     }
 
-    when (selectedTab) {
+    Spacer(Modifier.height(itemGap))
+
+    LazyColumn(
+      modifier =
+        Modifier
+          .weight(1f)
+          .fillMaxWidth()
+          .testTag("screen_mcp_mothership"),
+      contentPadding =
+        PaddingValues(
+          start = OasisSpacing.md,
+          end = OasisSpacing.md,
+          bottom = OasisSpacing.lg,
+        ),
+      verticalArrangement = Arrangement.spacedBy(itemGap),
+    ) {
+      when (selectedTab) {
       McpMothershipTab.OVERVIEW -> {
         item {
           McpOverviewSection(
@@ -648,6 +657,7 @@ fun McpMothershipScreen(
         }
       }
     }
+  }
   }
 
   if (showServerEditor) {

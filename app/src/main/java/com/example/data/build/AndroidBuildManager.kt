@@ -2,7 +2,6 @@ package com.example.data.build
 
 import android.content.Context
 import com.example.data.projects.ProjectService
-import com.example.data.security.AndroidKeystoreCredentialVault
 import com.example.data.security.ProviderCredentialVault
 import com.example.domain.model.ActiveBuildStatus
 import com.example.domain.model.AndroidBuildRecord
@@ -10,6 +9,7 @@ import com.example.domain.model.AndroidBuildVariant
 import com.example.domain.model.AndroidEnvironmentReport
 import com.example.domain.model.ApkExportPreparation
 import com.example.domain.model.ApkSignatureKind
+import com.example.domain.model.BuildCompatibilityLevel
 import com.example.domain.model.BuildCompatibilityReport
 import com.example.domain.model.BuildRunnerMode
 import com.example.domain.model.BuildRunnerSettings
@@ -41,22 +41,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Coordinates Android project compatibility inspection, build configuration persistence,
- * worker environment checks, remote Gradle APK builds, cancellation, and verified APK export.
+ * Coordinates Android APK compatibility inspection, Gradle/strings build configuration,
+ * remote Gradle worker compilation, verified binary .apk storage, and export history.
  */
 class AndroidBuildManager(
   private val context: Context,
   private val projectService: ProjectService,
-  private val credentialVault: ProviderCredentialVault = AndroidKeystoreCredentialVault(context),
-  val artifactStorage: BuildArtifactStorage = BuildArtifactStorage(context),
+  private val credentialVault: ProviderCredentialVault? = null,
   val configManager: BuildConfigurationManager = BuildConfigurationManager(),
   val compatibilityChecker: ProjectBuildCompatibilityChecker = ProjectBuildCompatibilityChecker(),
-  private val executionBackend: RemoteGradleBuildExecutor =
-    RemoteGradleBuildExecutor(artifactStorage, projectService.archiveService),
+  val executionBackend: RemoteGradleBuildExecutor =
+    RemoteGradleBuildExecutor(
+      artifactStorage = BuildArtifactStorage(context),
+      archiveService = projectService.archiveService,
+    ),
 ) {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val activeJobs = ConcurrentHashMap<String, Job>()
-  private val _activeBuilds = MutableStateFlow<Map<String, ActiveBuildStatus>>(emptyMap())
 
   private val _environmentReport =
     MutableStateFlow(
@@ -66,10 +67,14 @@ class AndroidBuildManager(
         remoteWorkerUrl = "",
         hasWorkerAuthToken = false,
         workerReachable = false,
-        summary = "Checking Android build runner environment…",
-      ),
+        missingTools = listOf("Remote Android Build Worker URL"),
+        summary =
+          "On-device Gradle execution is unavailable inside Android apps. Configure a reachable Remote Android Build Worker to compile APKs.",
+      )
     )
   val environmentReport: StateFlow<AndroidEnvironmentReport> = _environmentReport.asStateFlow()
+
+  private val _activeBuilds = MutableStateFlow<Map<String, ActiveBuildStatus>>(emptyMap())
 
   fun observeBuildConfig(projectId: String): Flow<ProjectBuildConfig?> =
     projectService.repository.observeBuildConfig(projectId)
@@ -84,15 +89,15 @@ class AndroidBuildManager(
     projectService.repository.observeBuildRunnerSettings()
 
   suspend fun refreshEnvironment(): AndroidEnvironmentReport {
-    val runner = projectService.repository.getBuildRunnerSettings()
-    val url = runner?.workerUrl.orEmpty()
+    val settings = projectService.repository.getBuildRunnerSettings()
+    val url = settings?.workerUrl.orEmpty()
     val token =
-      if (runner?.hasAuthToken == true || credentialVault.hasApiKey(BuildRunnerSettings.WORKER_TOKEN_CREDENTIAL_KEY)) {
-        credentialVault.readApiKey(BuildRunnerSettings.WORKER_TOKEN_CREDENTIAL_KEY)
+      if (settings?.hasAuthToken == true) {
+        credentialVault?.readApiKey(BuildRunnerSettings.WORKER_TOKEN_CREDENTIAL_KEY)
       } else {
-        null
+        credentialVault?.readApiKey(BuildRunnerSettings.WORKER_TOKEN_CREDENTIAL_KEY)
       }
-    val report = executionBackend.checkHealth(url, token)
+    val report = executionBackend.probeEnvironment(url, token)
     _environmentReport.value = report
     return report
   }
@@ -103,32 +108,44 @@ class AndroidBuildManager(
     clearAuthToken: Boolean = false,
   ): ProjectOperationResult<AndroidEnvironmentReport> {
     val trimmedUrl = workerUrl.trim().trimEnd('/')
-    if (trimmedUrl.isNotEmpty()) {
-      val validated = AndroidBuildUrlValidator.validateWorkerUrl(trimmedUrl)
-      if (validated.isFailure) {
-        return ProjectOperationResult.Error(
-          validated.exceptionOrNull()?.message ?: "Invalid build worker URL.",
-        )
+    val normalizedUrl =
+      if (trimmedUrl.isEmpty()) {
+        ""
+      } else {
+        AndroidBuildUrlValidator.validateWorkerUrl(trimmedUrl).getOrElse { err ->
+          return ProjectOperationResult.Error(err.message ?: "Invalid worker URL.")
+        }
       }
-    }
+
+    val existing = projectService.repository.getBuildRunnerSettings()
+    var hasToken = existing?.hasAuthToken == true
+    val cleanToken = authTokenInput?.trim().orEmpty()
 
     if (clearAuthToken) {
-      credentialVault.deleteApiKey(BuildRunnerSettings.WORKER_TOKEN_CREDENTIAL_KEY)
-    } else if (!authTokenInput.isNullOrBlank()) {
-      credentialVault.saveApiKey(BuildRunnerSettings.WORKER_TOKEN_CREDENTIAL_KEY, authTokenInput.trim())
+      credentialVault?.deleteApiKey(BuildRunnerSettings.WORKER_TOKEN_CREDENTIAL_KEY)
+      hasToken = false
+    } else if (cleanToken.isNotEmpty()) {
+      val vault =
+        credentialVault
+          ?: return ProjectOperationResult.Error("Credential vault is unavailable to store worker token.")
+      val saveRes = vault.saveApiKey(BuildRunnerSettings.WORKER_TOKEN_CREDENTIAL_KEY, cleanToken)
+      if (saveRes.isFailure) {
+        return ProjectOperationResult.Error(
+          saveRes.exceptionOrNull()?.message ?: "Failed to store build worker token securely."
+        )
+      }
+      hasToken = true
     }
 
-    val hasToken =
-      !clearAuthToken &&
-        credentialVault.hasApiKey(BuildRunnerSettings.WORKER_TOKEN_CREDENTIAL_KEY)
     projectService.repository.saveBuildRunnerSettings(
       BuildRunnerSettings(
         id = BuildRunnerSettings.DEFAULT_ID,
-        workerUrl = trimmedUrl,
+        workerUrl = normalizedUrl,
         hasAuthToken = hasToken,
         updatedAtEpochMs = System.currentTimeMillis(),
-      ),
+      )
     )
+
     val report = refreshEnvironment()
     return ProjectOperationResult.Success(report)
   }
@@ -140,8 +157,20 @@ class AndroidBuildManager(
     envReport: AndroidEnvironmentReport = _environmentReport.value,
     unsavedOverrides: Map<String, String> = emptyMap(),
   ): Pair<ProjectBuildConfig, BuildCompatibilityReport> {
-    val effectiveConfig = configManager.resolveEffectiveConfig(project, files, storedConfig, unsavedOverrides)
-    val compat = compatibilityChecker.inspect(project, files, envReport, unsavedOverrides)
+    val effectiveConfig =
+      configManager.resolveEffectiveConfig(
+        project = project,
+        files = files,
+        storedConfig = storedConfig,
+        unsavedOverrides = unsavedOverrides,
+      )
+    val compat =
+      compatibilityChecker.inspect(
+        project = project,
+        files = files,
+        envReport = envReport,
+        unsavedOverrides = unsavedOverrides,
+      )
     return effectiveConfig to compat
   }
 
@@ -152,33 +181,22 @@ class AndroidBuildManager(
     applyToWorkspaceFiles: Boolean = true,
   ): ProjectOperationResult<ProjectBuildConfig> {
     val validated =
-      when (val res = configManager.validateConfig(candidate.copy(projectId = project.id))) {
-        is ProjectOperationResult.Success -> res.data
-        is ProjectOperationResult.Error -> return res
+      configManager.validateConfig(candidate).getOrElse { err ->
+        return ProjectOperationResult.Error(err.message ?: "Invalid Android build configuration.")
       }
-
     projectService.repository.saveBuildConfig(validated)
-
     if (applyToWorkspaceFiles) {
-      val updates = configManager.computeFileUpdatesForConfig(files, validated)
-      updates.forEach { (path, content) ->
-        projectService.fileService.writeFile(project.id, path, content)
+      val syncRes =
+        configManager.applyConfigToWorkspaceFiles(
+          fileService = projectService.fileService,
+          projectId = project.id,
+          files = files,
+          config = validated,
+        )
+      if (syncRes is ProjectOperationResult.Error) {
+        return syncRes
       }
     }
-
-    val savedAt = System.currentTimeMillis()
-    projectService.repository.updateProject(
-      project = project.copy(updatedAtEpochMs = savedAt),
-      activity =
-        ProjectActivityEvent(
-          id = UUID.randomUUID().toString(),
-          projectId = project.id,
-          type = ProjectActivityType.METADATA_UPDATED,
-          summary = "Updated Android build config (${validated.applicationId}, v${validated.versionName}).",
-          timestampEpochMs = savedAt,
-        ),
-    )
-
     return ProjectOperationResult.Success(validated)
   }
 
@@ -192,256 +210,221 @@ class AndroidBuildManager(
   ) {
     activeJobs.remove(project.id)?.cancel()
 
+    val buildId = "bld_${UUID.randomUUID().toString().take(12)}"
+    val startedAt = System.currentTimeMillis()
+
     val job =
       scope.launch {
-        val startedAt = System.currentTimeMillis()
-        val buildId = "bld_${UUID.randomUUID().toString().replace("-", "").take(12)}"
-        val storedConfig = projectService.repository.getBuildConfig(project.id)
-        val env = refreshEnvironment()
-        val (effectiveConfig, compat) =
-          inspectProject(project, initialFiles, storedConfig, env, unsavedOverrides)
-
-        if (!compat.isProjectEligible) {
-          val msg = compat.summary
-          val failed =
-            AndroidBuildRecord(
-              id = buildId,
-              projectId = project.id,
-              variant = variant,
-              signatureKind = if (variant == AndroidBuildVariant.RELEASE) ApkSignatureKind.RELEASE_SIGNED else ApkSignatureKind.DEBUG_SIGNED,
-              stage = BuildStage.FAILED,
-              applicationId = effectiveConfig.applicationId,
-              versionName = effectiveConfig.versionName,
-              versionCode = effectiveConfig.versionCode,
-              logs = msg,
-              errorMessage = msg,
-              startedAtEpochMs = startedAt,
-              finishedAtEpochMs = System.currentTimeMillis(),
-            )
-          projectService.repository.saveBuildRecord(failed)
-          updateActiveStatus(
-            ActiveBuildStatus(
-              projectId = project.id,
-              buildId = buildId,
-              stage = BuildStage.FAILED,
-              statusMessage = msg,
-              errorMessage = msg,
-            ),
-          )
-          onComplete(ProjectOperationResult.Error(msg))
-          return@launch
-        }
-
-        if (env.remoteWorkerUrl.isBlank() || !env.workerReachable) {
-          val msg = env.summary.ifBlank { "No reachable Android build worker configured." }
-          updateActiveStatus(
-            ActiveBuildStatus(
-              projectId = project.id,
-              buildId = buildId,
-              stage = BuildStage.FAILED,
-              statusMessage = msg,
-              errorMessage = msg,
-            ),
-          )
-          onComplete(ProjectOperationResult.Error(msg))
-          return@launch
-        }
-
-        if (variant == AndroidBuildVariant.RELEASE && releaseSigning == null) {
-          val msg = "Release APK builds require release keystore signing credentials."
-          updateActiveStatus(
-            ActiveBuildStatus(
-              projectId = project.id,
-              buildId = buildId,
-              stage = BuildStage.FAILED,
-              statusMessage = msg,
-              errorMessage = msg,
-            ),
-          )
-          onComplete(ProjectOperationResult.Error(msg))
-          return@launch
-        }
-
-        val snapshotHash = configManager.computeSnapshotVersion(initialFiles, effectiveConfig, unsavedOverrides)
-        val token = credentialVault.readApiKey(BuildRunnerSettings.WORKER_TOKEN_CREDENTIAL_KEY)
-
-        val runningPlaceholder =
-          AndroidBuildRecord(
-            id = buildId,
-            projectId = project.id,
-            variant = variant,
-            signatureKind = if (variant == AndroidBuildVariant.RELEASE) ApkSignatureKind.RELEASE_SIGNED else ApkSignatureKind.DEBUG_SIGNED,
-            stage = BuildStage.PREPARING,
-            applicationId = effectiveConfig.applicationId,
-            versionName = effectiveConfig.versionName,
-            versionCode = effectiveConfig.versionCode,
-            startedAtEpochMs = startedAt,
-            snapshotVersion = snapshotHash,
-          )
-        projectService.repository.saveBuildRecord(runningPlaceholder)
-        updateActiveStatus(
-          ActiveBuildStatus(
-            projectId = project.id,
-            buildId = buildId,
-            stage = BuildStage.PREPARING,
-            progressPercent = 5,
-            statusMessage = "Starting ${variant.displayName} build…",
-            canCancel = true,
-          ),
-        )
-
-        var lastLogs = emptyList<String>()
         try {
-          val execOutcome =
-            executionBackend.executeRemoteBuild(
-              buildId = buildId,
+          val storedCfg = projectService.repository.getBuildConfig(project.id)
+          val freshEnv = refreshEnvironment()
+          val (effectiveConfig, compat) =
+            inspectProject(
               project = project,
               files = initialFiles,
+              storedConfig = storedCfg,
+              envReport = freshEnv,
               unsavedOverrides = unsavedOverrides,
+            )
+
+          if (compat.level != BuildCompatibilityLevel.ELIGIBLE) {
+            val errMsg = compat.summary
+            updateActiveBuild(project.id) {
+              ActiveBuildStatus(
+                projectId = project.id,
+                buildId = buildId,
+                stage = BuildStage.FAILED,
+                statusMessage = errMsg,
+                errorMessage = errMsg,
+                canCancel = false,
+              )
+            }
+            onComplete(ProjectOperationResult.Error(errMsg))
+            return@launch
+          }
+
+          if (freshEnv.activeMode != BuildRunnerMode.REMOTE_WORKER || freshEnv.remoteWorkerUrl.isBlank()) {
+            val errMsg = freshEnv.summary
+            updateActiveBuild(project.id) {
+              ActiveBuildStatus(
+                projectId = project.id,
+                buildId = buildId,
+                stage = BuildStage.FAILED,
+                statusMessage = errMsg,
+                errorMessage = errMsg,
+                canCancel = false,
+              )
+            }
+            onComplete(ProjectOperationResult.Error(errMsg))
+            return@launch
+          }
+
+          if (variant.requiresReleaseSigning && releaseSigning == null) {
+            val errMsg =
+              "Release builds require keystore signing credentials (keystore, store password, alias, and key password)."
+            updateActiveBuild(project.id) {
+              ActiveBuildStatus(
+                projectId = project.id,
+                buildId = buildId,
+                stage = BuildStage.FAILED,
+                statusMessage = errMsg,
+                errorMessage = errMsg,
+                canCancel = false,
+              )
+            }
+            onComplete(ProjectOperationResult.Error(errMsg))
+            return@launch
+          }
+
+          val mergedFiles = mergeUnsavedFiles(project.id, initialFiles, unsavedOverrides)
+          val snapshotHash = configManager.computeSnapshotVersion(initialFiles, effectiveConfig, unsavedOverrides)
+          val authToken = credentialVault?.readApiKey(BuildRunnerSettings.WORKER_TOKEN_CREDENTIAL_KEY)
+
+          updateActiveBuild(project.id) {
+            ActiveBuildStatus(
+              projectId = project.id,
+              buildId = buildId,
+              stage = BuildStage.PREPARING,
+              progressPercent = 5,
+              statusMessage = "Packaging Android workspace for Gradle build worker…",
+              canCancel = true,
+            )
+          }
+
+          val outcome =
+            executionBackend.executeBuild(
+              buildId = buildId,
+              project = project,
+              effectiveFiles = mergedFiles,
               config = effectiveConfig,
               variant = variant,
-              workerUrl = env.remoteWorkerUrl,
-              authToken = token,
               releaseSigning = releaseSigning,
-              onProgress = { stage, progress, message, logs ->
-                lastLogs = logs
-                updateActiveStatus(
-                  ActiveBuildStatus(
-                    projectId = project.id,
-                    buildId = buildId,
-                    stage = stage,
-                    progressPercent = progress,
-                    statusMessage = message,
-                    logs = logs,
-                    canCancel = !stage.isTerminal,
-                  ),
-                )
+              workerUrl = freshEnv.remoteWorkerUrl,
+              authToken = authToken,
+              onProgress = { status ->
+                updateActiveBuild(project.id) { status }
               },
             )
 
           val finishedAt = System.currentTimeMillis()
-          when (execOutcome) {
-            is RemoteBuildExecutionResult.Succeeded -> {
-              val succeededRecord =
-                runningPlaceholder.copy(
+          when (outcome) {
+            is RemoteBuildExecutionOutcome.Succeeded -> {
+              val record =
+                AndroidBuildRecord(
+                  id = buildId,
+                  projectId = project.id,
+                  variant = variant,
+                  signatureKind = outcome.signatureKind,
                   stage = BuildStage.SUCCEEDED,
-                  signatureKind = execOutcome.signatureKind,
-                  apkFileName = execOutcome.apkFileName,
-                  artifactPath = execOutcome.apkFile.absolutePath,
-                  apkSizeBytes = execOutcome.sizeBytes,
-                  apkSha256 = execOutcome.sha256,
+                  applicationId = effectiveConfig.applicationId,
+                  versionName = effectiveConfig.versionName,
+                  versionCode = effectiveConfig.versionCode,
+                  apkFileName = outcome.apkFileName,
+                  artifactPath = outcome.artifactFile.absolutePath,
+                  apkSizeBytes = outcome.sizeBytes,
+                  apkSha256 = outcome.sha256,
                   isVerifiedApk = true,
-                  logs = execOutcome.logs,
+                  logs = outcome.logs,
+                  startedAtEpochMs = startedAt,
                   finishedAtEpochMs = finishedAt,
+                  snapshotVersion = snapshotHash,
                 )
-              projectService.repository.saveBuildRecord(succeededRecord)
-              projectService.repository.updateProject(
-                project = project.copy(updatedAtEpochMs = finishedAt),
-                activity =
-                  ProjectActivityEvent(
-                    id = UUID.randomUUID().toString(),
-                    projectId = project.id,
-                    type = ProjectActivityType.BUILD_APK_SUCCEEDED,
-                    summary = "Compiled ${execOutcome.signatureKind.label}: ${execOutcome.apkFileName}",
-                    timestampEpochMs = finishedAt,
-                  ),
+              projectService.repository.saveBuildRecord(record)
+              recordActivity(
+                project = project,
+                type = ProjectActivityType.BUILD_APK_SUCCEEDED,
+                summary = "Built verified ${outcome.signatureKind.label} (${outcome.apkFileName})",
               )
-              updateActiveStatus(
+              updateActiveBuild(project.id) {
                 ActiveBuildStatus(
                   projectId = project.id,
                   buildId = buildId,
                   stage = BuildStage.SUCCEEDED,
                   progressPercent = 100,
-                  statusMessage = "Compiled ${execOutcome.apkFileName}",
-                  logs = execOutcome.logs.lines(),
-                  latestArtifact = succeededRecord,
-                  isArtifactUpToDateForSnapshot = unsavedOverrides.isEmpty(),
+                  statusMessage = "Compiled verified ${outcome.apkFileName}",
+                  logs = outcome.logs.lines().filter { it.isNotBlank() },
+                  latestArtifact = record,
+                  isArtifactUpToDateForSnapshot = true,
                   canCancel = false,
-                ),
-              )
-              onComplete(ProjectOperationResult.Success(succeededRecord))
-            }
-
-            is RemoteBuildExecutionResult.Failed -> {
-              val failedRecord =
-                runningPlaceholder.copy(
-                  stage = BuildStage.FAILED,
-                  logs = execOutcome.logs,
-                  errorMessage = execOutcome.errorMessage,
-                  finishedAtEpochMs = finishedAt,
                 )
-              projectService.repository.saveBuildRecord(failedRecord)
-              projectService.repository.updateProject(
-                project = project.copy(updatedAtEpochMs = finishedAt),
-                activity =
-                  ProjectActivityEvent(
-                    id = UUID.randomUUID().toString(),
-                    projectId = project.id,
-                    type = ProjectActivityType.BUILD_APK_FAILED,
-                    summary = "APK build failed: ${execOutcome.errorMessage}",
-                    timestampEpochMs = finishedAt,
-                  ),
-              )
-              updateActiveStatus(
-                ActiveBuildStatus(
-                  projectId = project.id,
-                  buildId = buildId,
-                  stage = BuildStage.FAILED,
-                  statusMessage = execOutcome.errorMessage,
-                  logs = execOutcome.logs.lines(),
-                  errorMessage = execOutcome.errorMessage,
-                  canCancel = false,
-                ),
-              )
-              onComplete(ProjectOperationResult.Error(execOutcome.errorMessage))
-            }
-
-            is RemoteBuildExecutionResult.Cancelled -> {
-              val cancelledRecord =
-                runningPlaceholder.copy(
-                  stage = BuildStage.CANCELLED,
-                  logs = execOutcome.logs,
-                  errorMessage = "Build cancelled by user.",
-                  finishedAtEpochMs = finishedAt,
-                )
-              withContext(NonCancellable) {
-                projectService.repository.saveBuildRecord(cancelledRecord)
               }
-              updateActiveStatus(
+              onComplete(ProjectOperationResult.Success(record))
+            }
+
+            is RemoteBuildExecutionOutcome.Failed -> {
+              val record =
+                AndroidBuildRecord(
+                  id = buildId,
+                  projectId = project.id,
+                  variant = variant,
+                  signatureKind =
+                    if (variant == AndroidBuildVariant.RELEASE) ApkSignatureKind.RELEASE_SIGNED
+                    else ApkSignatureKind.DEBUG_SIGNED,
+                  stage = BuildStage.FAILED,
+                  applicationId = effectiveConfig.applicationId,
+                  versionName = effectiveConfig.versionName,
+                  versionCode = effectiveConfig.versionCode,
+                  isVerifiedApk = false,
+                  logs = outcome.logs,
+                  errorMessage = outcome.message,
+                  startedAtEpochMs = startedAt,
+                  finishedAtEpochMs = finishedAt,
+                  snapshotVersion = snapshotHash,
+                )
+              projectService.repository.saveBuildRecord(record)
+              recordActivity(
+                project = project,
+                type = ProjectActivityType.BUILD_APK_FAILED,
+                summary = "Android APK build failed: ${outcome.message.take(120)}",
+              )
+              updateActiveBuild(project.id) {
                 ActiveBuildStatus(
                   projectId = project.id,
                   buildId = buildId,
-                  stage = BuildStage.CANCELLED,
-                  statusMessage = "Build cancelled.",
-                  logs = execOutcome.logs.lines(),
+                  stage = BuildStage.FAILED,
+                  statusMessage = outcome.message,
+                  logs = outcome.logs.lines().filter { it.isNotBlank() },
+                  errorMessage = outcome.message,
                   canCancel = false,
-                ),
-              )
-              onComplete(ProjectOperationResult.Error("Build cancelled by user."))
+                )
+              }
+              onComplete(ProjectOperationResult.Error(outcome.message))
             }
           }
         } catch (_: CancellationException) {
           val cancelledAt = System.currentTimeMillis()
-          val cancelledRecord =
-            runningPlaceholder.copy(
-              stage = BuildStage.CANCELLED,
-              logs = (lastLogs + "> Build cancelled by user.").joinToString("\n"),
-              errorMessage = "Build cancelled by user.",
-              finishedAtEpochMs = cancelledAt,
-            )
           withContext(NonCancellable) {
-            projectService.repository.saveBuildRecord(cancelledRecord)
+            val storedCfg = projectService.repository.getBuildConfig(project.id)
+            val eff = configManager.resolveEffectiveConfig(project, initialFiles, storedCfg, unsavedOverrides)
+            val record =
+              AndroidBuildRecord(
+                id = buildId,
+                projectId = project.id,
+                variant = variant,
+                signatureKind =
+                  if (variant == AndroidBuildVariant.RELEASE) ApkSignatureKind.RELEASE_SIGNED
+                  else ApkSignatureKind.DEBUG_SIGNED,
+                stage = BuildStage.CANCELLED,
+                applicationId = eff.applicationId,
+                versionName = eff.versionName,
+                versionCode = eff.versionCode,
+                isVerifiedApk = false,
+                logs = _activeBuilds.value[project.id]?.logs.orEmpty().joinToString("\n"),
+                errorMessage = "Build cancelled by user.",
+                startedAtEpochMs = startedAt,
+                finishedAtEpochMs = cancelledAt,
+              )
+            projectService.repository.saveBuildRecord(record)
+            updateActiveBuild(project.id) { prev ->
+              prev.copy(
+                buildId = buildId,
+                stage = BuildStage.CANCELLED,
+                statusMessage = "Build cancelled.",
+                errorMessage = "Build cancelled by user.",
+                canCancel = false,
+              )
+            }
           }
-          updateActiveStatus(
-            ActiveBuildStatus(
-              projectId = project.id,
-              buildId = buildId,
-              stage = BuildStage.CANCELLED,
-              statusMessage = "Build cancelled.",
-              logs = lastLogs + "> Build cancelled by user.",
-              canCancel = false,
-            ),
-          )
           onComplete(ProjectOperationResult.Error("Build cancelled by user."))
         } finally {
           activeJobs.remove(project.id)
@@ -452,21 +435,13 @@ class AndroidBuildManager(
   }
 
   fun cancelBuild(projectId: String) {
-    activeJobs.remove(projectId)?.cancel()
+    activeJobs[projectId]?.cancel()
   }
 
   suspend fun prepareApkExport(
     projectId: String,
     preferredBuildId: String? = null,
   ): ApkExportPreparation {
-    val project = projectService.repository.getProjectById(projectId)
-      ?: return ApkExportPreparation.Blocked("Project not found.")
-    val files = projectService.repository.getFilesForProject(projectId)
-    val compat = compatibilityChecker.inspect(project, files, _environmentReport.value)
-    if (!compat.isProjectEligible) {
-      return ApkExportPreparation.Blocked(compat.summary)
-    }
-
     val records = projectService.repository.getBuildRecords(projectId)
     val target =
       if (!preferredBuildId.isNullOrBlank()) {
@@ -474,24 +449,20 @@ class AndroidBuildManager(
       } else {
         records.firstOrNull { it.stage == BuildStage.SUCCEEDED && it.isVerifiedApk }
       }
-
     if (target == null || target.stage != BuildStage.SUCCEEDED || !target.isVerifiedApk || target.artifactPath.isNullOrBlank()) {
       return ApkExportPreparation.NeedsBuildOrOpenBuildTab(
-        "No compiled binary APK found yet. Run a Gradle APK build in the Build tab first.",
+        "No compiled binary .apk found yet. Run an APK build in the Build tab first."
       )
     }
-
-    val artifactFile = File(target.artifactPath)
-    return when (val verified = artifactStorage.verifyApkFile(artifactFile)) {
+    val file = File(target.artifactPath)
+    return when (val verify = executionBackend.artifactStorage.verifyApkFile(file)) {
       is ApkVerificationResult.Valid ->
         ApkExportPreparation.ReadyToSave(
           record = target,
-          suggestedFileName = target.apkFileName ?: artifactFile.name,
+          suggestedFileName = target.apkFileName ?: file.name,
         )
       is ApkVerificationResult.Invalid ->
-        ApkExportPreparation.NeedsBuildOrOpenBuildTab(
-          "Stored APK artifact is missing or invalid (${verified.reason}). Rebuild in the Build tab.",
-        )
+        ApkExportPreparation.Blocked("Stored APK failed binary verification: ${verify.reason}")
     }
   }
 
@@ -503,38 +474,25 @@ class AndroidBuildManager(
     withContext(Dispatchers.IO) {
       val record =
         projectService.repository.getBuildRecordById(buildId)
-          ?: projectService.repository.getBuildRecords(projectId).firstOrNull { it.id == buildId }
           ?: return@withContext ProjectOperationResult.Error("Build record not found.")
-
-      if (record.stage != BuildStage.SUCCEEDED || !record.isVerifiedApk || record.artifactPath.isNullOrBlank()) {
-        return@withContext ProjectOperationResult.Error("Build record does not hold a verified binary APK.")
+      if (record.projectId != projectId) {
+        return@withContext ProjectOperationResult.Error("Build record does not belong to this project.")
       }
-
-      val file = File(record.artifactPath)
-      when (val verified = artifactStorage.verifyApkFile(file)) {
-        is ApkVerificationResult.Invalid ->
-          return@withContext ProjectOperationResult.Error("APK verification failed: ${verified.reason}")
-        is ApkVerificationResult.Valid -> Unit
+      val path =
+        record.artifactPath
+          ?: return@withContext ProjectOperationResult.Error("Build record has no APK artifact path.")
+      val verification = executionBackend.artifactStorage.copyVerifiedArtifactToStream(File(path), outputStream)
+      if (verification is ApkVerificationResult.Invalid) {
+        return@withContext ProjectOperationResult.Error(
+          "APK export blocked: ${verification.reason}"
+        )
       }
-
-      when (val writeRes = artifactStorage.exportArtifactToStream(file, outputStream)) {
-        is ProjectOperationResult.Error -> return@withContext ProjectOperationResult.Error(writeRes.message)
-        is ProjectOperationResult.Success -> Unit
-      }
-
       val project = projectService.repository.getProjectById(projectId)
       if (project != null) {
-        val exportedAt = System.currentTimeMillis()
-        projectService.repository.updateProject(
-          project = project.copy(updatedAtEpochMs = exportedAt),
-          activity =
-            ProjectActivityEvent(
-              id = UUID.randomUUID().toString(),
-              projectId = project.id,
-              type = ProjectActivityType.EXPORTED_APK,
-              summary = "Exported verified binary APK: ${record.apkFileName ?: file.name}",
-              timestampEpochMs = exportedAt,
-            ),
+        recordActivity(
+          project = project,
+          type = ProjectActivityType.EXPORTED_APK,
+          summary = "Exported verified binary APK (${record.apkFileName ?: File(path).name})",
         )
       }
       ProjectOperationResult.Success(record)
@@ -544,14 +502,83 @@ class AndroidBuildManager(
     projectId: String,
     buildId: String,
   ) {
-    val existing = projectService.repository.getBuildRecordById(buildId)
-    if (existing != null && existing.projectId == projectId) {
-      artifactStorage.deleteArtifact(existing.artifactPath)
-    }
+    val record = projectService.repository.getBuildRecordById(buildId) ?: return
+    if (record.projectId != projectId) return
+    executionBackend.artifactStorage.deleteArtifact(record.artifactPath)
     projectService.repository.deleteBuildRecordById(buildId)
   }
 
-  private fun updateActiveStatus(status: ActiveBuildStatus) {
-    _activeBuilds.update { it + (status.projectId to status) }
+  private fun mergeUnsavedFiles(
+    projectId: String,
+    files: List<ProjectFile>,
+    unsavedOverrides: Map<String, String>,
+  ): List<ProjectFile> {
+    if (unsavedOverrides.isEmpty()) return files
+    val now = System.currentTimeMillis()
+    val updated =
+      files.map { file ->
+        val overrideText = unsavedOverrides[file.path]
+        if (!file.isDirectory && overrideText != null) {
+          file.copy(
+            content = overrideText,
+            sizeBytes = overrideText.toByteArray(Charsets.UTF_8).size.toLong(),
+            updatedAtEpochMs = now,
+          )
+        } else {
+          file
+        }
+      }.toMutableList()
+    val knownPaths = files.map { it.path }.toSet()
+    unsavedOverrides.forEach { (path, content) ->
+      if (path !in knownPaths) {
+        val name = path.substringAfterLast('/')
+        updated +=
+          ProjectFile(
+            id = UUID.randomUUID().toString(),
+            projectId = projectId,
+            path = path,
+            name = name,
+            extension = name.substringAfterLast('.', ""),
+            isDirectory = false,
+            content = content,
+            mimeType = "text/plain",
+            sizeBytes = content.toByteArray(Charsets.UTF_8).size.toLong(),
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now,
+          )
+      }
+    }
+    return updated
+  }
+
+  private fun updateActiveBuild(
+    projectId: String,
+    transform: (ActiveBuildStatus) -> ActiveBuildStatus,
+  ) {
+    _activeBuilds.update { current ->
+      val prev = current[projectId] ?: ActiveBuildStatus(projectId = projectId)
+      current + (projectId to transform(prev))
+    }
+  }
+
+  private suspend fun recordActivity(
+    project: Project,
+    type: ProjectActivityType,
+    summary: String,
+  ) {
+    val now = System.currentTimeMillis()
+    runCatching {
+      projectService.repository.updateProject(
+        project = project.copy(updatedAtEpochMs = now),
+        activity =
+          ProjectActivityEvent(
+            id = UUID.randomUUID().toString(),
+            projectId = project.id,
+            type = type,
+            summary = summary,
+            timestampEpochMs = now,
+          ),
+      )
+    }
   }
 }

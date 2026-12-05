@@ -12,8 +12,8 @@ import com.example.domain.model.ProjectFramework
 import com.example.domain.model.ProjectType
 
 /**
- * Inspects workspace files and runtime runner environment to honestly determine whether
- * a project can be compiled as a native Android APK.
+ * Inspects project metadata, Gradle build files, manifest, and Kotlin/Java sources to determine
+ * native Android APK build eligibility and dependency declarations.
  */
 class ProjectBuildCompatibilityChecker {
 
@@ -32,123 +32,202 @@ class ProjectBuildCompatibilityChecker {
         level = BuildCompatibilityLevel.INCOMPATIBLE,
         isProjectEligible = false,
         canStartBuildNow = false,
-        adapterId = "unsupported_non_android",
-        adapterName = "${project.type.displayName} · ${project.framework.displayName}",
-        requiredTools = emptyList(),
+        adapterId = "android_gradle",
+        adapterName = "Android APK Compatibility",
+        requiredTools = listOf("Android SDK", "Gradle", "JDK 17+"),
         checks =
           listOf(
             BuildCheckItem(
-              label = "Native Android / Gradle Project",
+              label = "Project Type",
               passed = false,
-              detail = "${project.framework.displayName} projects cannot compile directly into a native Android APK.",
-            ),
+              detail = "${project.type.displayName} (${project.framework.displayName}) is not a native Android Gradle project.",
+            )
           ),
         declaredDependencies = emptyList(),
-        missingItems = emptyList(),
+        missingItems = listOf("Native Android Gradle project structure"),
         summary =
-          "Unsupported for APK compilation (${project.framework.displayName}). Export a source ZIP or publish to web instead.",
+          "${project.name} uses ${project.framework.displayName}. Direct Android APK compilation applies only to native Android projects; export a portable source ZIP instead.",
       )
     }
 
-    fun fileContent(path: String): String? {
-      if (path in unsavedOverrides) return unsavedOverrides[path]
-      return files.firstOrNull { !it.isDirectory && it.path == path }?.content
+    val effectiveFiles = linkedMapOf<String, String>()
+    files.filter { !it.isDirectory }.forEach { file ->
+      effectiveFiles[file.path] = unsavedOverrides[file.path] ?: file.content.orEmpty()
+    }
+    unsavedOverrides.forEach { (path, content) ->
+      if (!effectiveFiles.containsKey(path)) {
+        effectiveFiles[path] = content
+      }
     }
 
-    fun hasAny(vararg paths: String): String? =
-      paths.firstOrNull { p -> p in unsavedOverrides || files.any { !it.isDirectory && it.path == p } }
+    val manifestPath =
+      effectiveFiles.keys.firstOrNull {
+        it.equals("app/src/main/AndroidManifest.xml", ignoreCase = true)
+      } ?: effectiveFiles.keys.firstOrNull { it.endsWith("/AndroidManifest.xml", ignoreCase = true) }
 
-    val settingsPath = hasAny("settings.gradle.kts", "settings.gradle")
-    val rootBuildPath = hasAny("build.gradle.kts", "build.gradle")
-    val appBuildPath = hasAny("app/build.gradle.kts", "app/build.gradle")
-    val manifestPath = hasAny("app/src/main/AndroidManifest.xml")
+    val appGradlePath =
+      effectiveFiles.keys.firstOrNull {
+        it.equals("app/build.gradle.kts", ignoreCase = true) ||
+          it.equals("app/build.gradle", ignoreCase = true)
+      } ?: effectiveFiles.keys.firstOrNull {
+        it.equals("build.gradle.kts", ignoreCase = true) || it.equals("build.gradle", ignoreCase = true)
+      }
 
-    val hasKotlinSource =
-      files.any { !it.isDirectory && (it.path.endsWith(".kt") || it.path.endsWith(".java")) } ||
-        unsavedOverrides.keys.any { it.endsWith(".kt") || it.endsWith(".java") }
+    val settingsGradlePath =
+      effectiveFiles.keys.firstOrNull {
+        it.equals("settings.gradle.kts", ignoreCase = true) ||
+          it.equals("settings.gradle", ignoreCase = true)
+      }
 
-    val checks =
-      listOf(
-        BuildCheckItem(
-          label = "Gradle Settings",
-          passed = settingsPath != null,
-          detail = settingsPath ?: "Missing settings.gradle.kts or settings.gradle",
-          filePath = settingsPath,
-        ),
-        BuildCheckItem(
-          label = "Root Gradle Build",
-          passed = rootBuildPath != null,
-          detail = rootBuildPath ?: "Missing build.gradle.kts or build.gradle",
-          filePath = rootBuildPath,
-        ),
-        BuildCheckItem(
-          label = "App Module Build",
-          passed = appBuildPath != null,
-          detail = appBuildPath ?: "Missing app/build.gradle.kts or app/build.gradle",
-          filePath = appBuildPath,
-        ),
+    val sourceFilePath =
+      effectiveFiles.keys.firstOrNull {
+        (it.endsWith(".kt", ignoreCase = true) || it.endsWith(".java", ignoreCase = true)) &&
+          it.contains("src/", ignoreCase = true)
+      }
+
+    val checks = mutableListOf<BuildCheckItem>()
+    val missingItems = mutableListOf<String>()
+
+    if (manifestPath != null) {
+      checks +=
         BuildCheckItem(
           label = "AndroidManifest.xml",
-          passed = manifestPath != null,
-          detail = manifestPath ?: "Missing app/src/main/AndroidManifest.xml",
+          passed = true,
+          detail = "Found at $manifestPath",
           filePath = manifestPath,
-        ),
+        )
+    } else {
+      checks +=
         BuildCheckItem(
-          label = "Kotlin / Java Sources",
-          passed = hasKotlinSource,
-          detail = if (hasKotlinSource) "Source files present" else "No .kt or .java source files found",
-        ),
-      )
+          label = "AndroidManifest.xml",
+          passed = false,
+          detail = "Required AndroidManifest.xml is missing from app/src/main/.",
+          filePath = null,
+        )
+      missingItems += "app/src/main/AndroidManifest.xml"
+    }
 
-    val missing = checks.filter { !it.passed }.map { it.detail }
-    val appBuildContent = appBuildPath?.let { fileContent(it) }.orEmpty()
-    val deps = extractDeclaredDependencies(appBuildContent)
+    if (appGradlePath != null) {
+      checks +=
+        BuildCheckItem(
+          label = "Gradle Build Script",
+          passed = true,
+          detail = "Found at $appGradlePath",
+          filePath = appGradlePath,
+        )
+    } else {
+      checks +=
+        BuildCheckItem(
+          label = "Gradle Build Script",
+          passed = false,
+          detail = "Missing app/build.gradle.kts or app/build.gradle.",
+          filePath = null,
+        )
+      missingItems += "app/build.gradle.kts"
+    }
 
+    if (settingsGradlePath != null) {
+      checks +=
+        BuildCheckItem(
+          label = "Gradle Settings",
+          passed = true,
+          detail = "Found at $settingsGradlePath",
+          filePath = settingsGradlePath,
+        )
+    } else {
+      checks +=
+        BuildCheckItem(
+          label = "Gradle Settings",
+          passed = false,
+          detail = "Missing settings.gradle.kts or settings.gradle.",
+          filePath = null,
+        )
+      missingItems += "settings.gradle.kts"
+    }
+
+    if (sourceFilePath != null) {
+      checks +=
+        BuildCheckItem(
+          label = "App Source Code",
+          passed = true,
+          detail = "Found Kotlin/Java sources (e.g. $sourceFilePath)",
+          filePath = sourceFilePath,
+        )
+    } else {
+      checks +=
+        BuildCheckItem(
+          label = "App Source Code",
+          passed = false,
+          detail = "No .kt or .java source files found under src/.",
+          filePath = null,
+        )
+      missingItems += "Kotlin/Java source file in src/"
+    }
+
+    val gradleScriptsText =
+      effectiveFiles.entries
+        .filter { (path, _) ->
+          path.endsWith(".gradle.kts", ignoreCase = true) ||
+            path.endsWith(".gradle", ignoreCase = true) ||
+            path.endsWith("libs.versions.toml", ignoreCase = true)
+        }
+        .joinToString("\n") { it.value }
+    val declaredDependencies = parseDeclaredDependencies(gradleScriptsText)
+
+    val isEligible = missingItems.isEmpty()
+    val runnerAvailable = envReport.activeMode != BuildRunnerMode.UNAVAILABLE
+    val canStartNow = isEligible && runnerAvailable
     val level =
-      if (missing.isEmpty()) BuildCompatibilityLevel.ELIGIBLE
-      else BuildCompatibilityLevel.MISSING_CONFIG
-
-    val runnerReady =
-      (envReport.activeMode == BuildRunnerMode.REMOTE_WORKER && envReport.workerReachable) ||
-        envReport.isOnDeviceGradleAvailable
-    val canStartNow = level == BuildCompatibilityLevel.ELIGIBLE && runnerReady
+      if (isEligible) BuildCompatibilityLevel.ELIGIBLE else BuildCompatibilityLevel.MISSING_CONFIG
 
     val summary =
       when {
-        level == BuildCompatibilityLevel.MISSING_CONFIG ->
-          "Missing Android project files: ${missing.joinToString(", ")}"
-        runnerReady ->
-          "Android Kotlin/Compose project ready to compile via ${envReport.activeMode.label}."
+        !isEligible ->
+          "Missing required Android project files: ${missingItems.joinToString(", ")}."
+        !runnerAvailable ->
+          "Android project structure is valid and ready. Configure a reachable Remote Android Build Worker to compile an APK."
         else ->
-          "Project structure is eligible for APK builds, but no reachable Android Gradle build runner is configured."
+          "Android project is verified and ready to compile via ${envReport.activeMode.label}."
       }
 
     return BuildCompatibilityReport(
       projectId = project.id,
       level = level,
-      isProjectEligible = level == BuildCompatibilityLevel.ELIGIBLE,
+      isProjectEligible = isEligible,
       canStartBuildNow = canStartNow,
-      adapterId = "android_gradle_compose",
-      adapterName = "Android Gradle + Jetpack Compose",
-      requiredTools = listOf("Gradle", "Android SDK Platform", "JDK 17+"),
+      adapterId = "android_gradle",
+      adapterName = "Android Gradle / Compose",
+      requiredTools = listOf("Android SDK", "Gradle", "JDK 17+"),
       checks = checks,
-      declaredDependencies = deps,
-      missingItems = missing,
+      declaredDependencies = declaredDependencies,
+      missingItems = missingItems,
       summary = summary,
     )
   }
 
-  private fun extractDeclaredDependencies(gradleText: String): List<DeclaredAndroidDependency> {
+  private fun parseDeclaredDependencies(gradleText: String): List<DeclaredAndroidDependency> {
     if (gradleText.isBlank()) return emptyList()
-    val depRegex =
-      Regex("""\b(implementation|api|ksp|kapt|testImplementation|androidTestImplementation)\s*\(\s*(?:platform\s*\(\s*)?["']([^"']+)["']""")
-    return depRegex.findAll(gradleText)
-      .map { match ->
-        DeclaredAndroidDependency(
-          configuration = match.groupValues[1],
-          notation = match.groupValues[2],
-        )
+    val results = linkedMapOf<String, DeclaredAndroidDependency>()
+    val regex =
+      Regex(
+        """\b(implementation|api|ksp|kapt|compileOnly|runtimeOnly|testImplementation|androidTestImplementation|debugImplementation)\s*(?:\(\s*)?["']([^"'\n]+)["']\s*\)?"""
+      )
+    regex.findAll(gradleText).forEach { match ->
+      val config = match.groupValues[1]
+      val notation = match.groupValues[2].trim()
+      if (notation.isNotBlank()) {
+        results.putIfAbsent("$config:$notation", DeclaredAndroidDependency(notation = notation, configuration = config))
       }
-      .toList()
+    }
+    val catalogRegex =
+      Regex(
+        """\b(implementation|api|ksp|kapt|testImplementation|androidTestImplementation|debugImplementation)\s*\(\s*(?:platform\(\s*)?(libs\.[A-Za-z0-9_.]+)\s*\)?\s*\)?"""
+      )
+    catalogRegex.findAll(gradleText).forEach { match ->
+      val config = match.groupValues[1]
+      val notation = match.groupValues[2].trim()
+      results.putIfAbsent("$config:$notation", DeclaredAndroidDependency(notation = notation, configuration = config))
+    }
+    return results.values.toList()
   }
 }

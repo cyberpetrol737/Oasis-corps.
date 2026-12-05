@@ -193,20 +193,17 @@ fun MotherCursorOverlay(
                   y = drawY.roundToInt(),
                 )
               }
+              .clickable {
+                inspectedAgentId =
+                  if (inspectedAgentId == cursor.agentId) null else cursor.agentId
+              }
               .semantics {
                 contentDescription =
                   "AI Pointer ${cursor.identity.fullPointerLabel}, state ${cursor.activityState.label}"
               }
               .testTag("mother_cursor_${cursor.agentId}"),
         ) {
-          Column(
-            modifier =
-              Modifier
-                .clickable {
-                  inspectedAgentId =
-                    if (inspectedAgentId == cursor.agentId) null else cursor.agentId
-                },
-          ) {
+          Column {
             // Pointer shape + click pulse ring
             Box(contentAlignment = Alignment.TopStart) {
               Canvas(modifier = Modifier.size(28.dp)) {
@@ -321,52 +318,54 @@ fun MotherCursorOverlay(
                 maxLines = 1,
               )
             }
+          }
+        }
+      }
 
-            // Optional inline inspect/stop popup when tapped
-            if (inspectedAgentId == cursor.agentId) {
-              Column(
-                modifier =
-                  Modifier
-                    .offset(x = 14.dp, y = 4.dp)
-                    .clip(RoundedCornerShape(OasisRadii.md))
-                    .background(colors.surfaceElevated)
-                    .border(1.dp, pointerColor, RoundedCornerShape(OasisRadii.md))
-                    .padding(8.dp)
-                    .testTag("mother_cursor_inspect_${cursor.agentId}"),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-              ) {
-                Text(
-                  text = cursor.lastActionSummary.ifBlank { cursor.activityState.label },
-                  style = MaterialTheme.typography.bodySmall,
-                  color = colors.textSecondary,
-                  maxLines = 2,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                  OasisButton(
-                    onClick = {
-                      onPauseAgent(cursor.agentId)
-                      inspectedAgentId = null
-                    },
-                    style = OasisButtonStyle.Secondary,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                  ) {
-                    Text("Pause", style = MaterialTheme.typography.labelSmall)
-                  }
-                  OasisButton(
-                    onClick = {
-                      onRemoveAgent(cursor.agentId)
-                      inspectedAgentId = null
-                    },
-                    style = OasisButtonStyle.Destructive,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                  ) {
-                    Text("Stop", style = MaterialTheme.typography.labelSmall)
-                  }
-                }
-              }
+      val inspectedCursor = visibleCursors.firstOrNull { it.agentId == inspectedAgentId }
+      if (inspectedCursor != null) {
+        val inspectColor = Color(inspectedCursor.identity.contrastAdjustedColorArgb)
+        Column(
+          modifier =
+            Modifier
+              .align(Alignment.TopEnd)
+              .padding(8.dp)
+              .clip(RoundedCornerShape(OasisRadii.md))
+              .background(colors.surfaceElevated)
+              .border(1.dp, inspectColor, RoundedCornerShape(OasisRadii.md))
+              .padding(8.dp)
+              .testTag("mother_cursor_inspect_${inspectedCursor.agentId}"),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Text(
+            text = inspectedCursor.lastActionSummary.ifBlank { inspectedCursor.activityState.label },
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OasisButton(
+              onClick = {
+                onPauseAgent(inspectedCursor.agentId)
+                inspectedAgentId = null
+              },
+              style = OasisButtonStyle.Secondary,
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+              modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+            ) {
+              Text("Pause", style = MaterialTheme.typography.labelSmall)
+            }
+            OasisButton(
+              onClick = {
+                onRemoveAgent(inspectedCursor.agentId)
+                inspectedAgentId = null
+              },
+              style = OasisButtonStyle.Destructive,
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+              modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+            ) {
+              Text("Stop", style = MaterialTheme.typography.labelSmall)
             }
           }
         }
