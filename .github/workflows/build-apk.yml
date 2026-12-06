@@ -39,6 +39,7 @@ jobs:
           fi
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/oasis-upload-key.jks"
           test -s "$RUNNER_TEMP/oasis-upload-key.jks"
+          sha256sum "$RUNNER_TEMP/oasis-upload-key.jks"
 
       - name: Validate restored keystore and key password
         env:
