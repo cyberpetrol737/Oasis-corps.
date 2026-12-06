@@ -50,6 +50,16 @@ jobs:
           keytool -certreq -alias upload -keystore "$KEYSTORE_PATH" -storetype JKS -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD -file "$RUNNER_TEMP/oasis-key-check.csr"
           echo "Keystore format, alias, and private-key password validated."
 
+      - name: Validate restored keystore and key password
+        env:
+          KEYSTORE_PATH: \${{ runner.temp }}/oasis-upload-key.jks
+          STORE_PASSWORD: \${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: \${{ secrets.KEY_PASSWORD }}
+        run: |
+          keytool -list -keystore "$KEYSTORE_PATH" -storetype JKS -storepass:env STORE_PASSWORD -alias upload
+          keytool -certreq -alias upload -keystore "$KEYSTORE_PATH" -storetype JKS -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD -file "$RUNNER_TEMP/oasis-key-check.csr"
+          echo "Keystore format, alias, and private-key password validated."
+
       - name: Build signed release APK
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/oasis-upload-key.jks
